@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>WebAR VPS Building Recognition</title>
+  <style>
+    body { margin: 0; overflow: hidden; font-family: sans-serif; background: #000; }
+    #camera-feed {
+      position: fixed; top: 0; left: 0;
+      width: 100vw; height: 100vh;
+      object-fit: cover; z-index: 1;
+    }
+    #ar-canvas {
+      position: fixed; top: 0; left: 0;
+      width: 100vw; height: 100vh;
+      z-index: 2; pointer-events: none;
+    }
+    #ui {
+      position: fixed; bottom: 24px; left: 50%;
+      transform: translateX(-50%); z-index: 3;
+      text-align: center; width: 90%;
+    }
+    button {
+      padding: 14px 24px; font-size: 16px; font-weight: bold;
+      border: none; border-radius: 30px;
+      background: #0066ff; color: white; cursor: pointer;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+    }
+    #status {
+      margin-top: 10px; color: #fff; font-size: 14px;
+      background: rgba(0,0,0,0.6); padding: 6px 12px; border-radius: 8px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Live Camera Background -->
+  <video id="camera-feed" autoplay playsinline muted></video>
+  
+  <!-- 3D AR Overlay -->
+  <canvas id="ar-canvas"></canvas>
+
+  <!-- Controls -->
+  <div id="ui">
+    <button id="scan-btn">Scan Building (VPS)</button>
+    <div id="status">Point camera at building and tap Scan</div>
+  </div>
+
+  <!-- Load Three.js from CDN -->
+  <script type="module">
+    import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js';
+
+    const video = document.getElementById('camera-feed');
+    const canvas = document.getElementById('ar-canvas');
+    const statusText = document.getElementById('status');
+    const scanBtn = document.getElementById('scan-btn');
+
+    let userCoords = { lat: 0, lon: 0 };
+
+    // 1. Initialize Rear Camera
+    async function initCamera() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
+        video.srcObject = stream;
+      } catch (err) {
+        statusText.innerText = 'Camera access denied or unavailable.';
+        console.error(err);
+      }
+    }
+
+    // 2. Get Coarse GPS to narrow down the VPS search radius
+    function initGPS() {
+      if ('geolocation' in navigator) {
+        navigator.geolocation.watchPosition(
+          (pos) => {
+            userCoords.lat = pos.coords.latitude;
+            userCoords.lon = pos.coords.longitude;
+          },
+          (err) => console.warn('GPS warning:', err),
+          { enableHighAccuracy: true }
+        );
+      }
+    }
+
+    // 3. Set up Three.js Scene
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+    const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+
+    const light = new THREE.DirectionalLight(0xffffff, 2);
+    light.position.set(2, 5, 5);
+    scene.add(light);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+
+    // Create an AR Graphic (e.g., a floating landmark marker/badge)
+    const arGroup = new THREE.Group();
+    const geometry = new THREE.OctahedronGeometry(0.6, 0);
+    const material = new THREE.MeshStandardMaterial({ color: 0x00ffcc, wireframe: false });
+    const beacon = new THREE.Mesh(geometry, material);
+    arGroup.add(beacon);
+    arGroup.visible = false; // Hidden until VPS recognizes the building
+    scene.add(arGroup);
+
+    // 4. Capture Frame & Query VPS API
+    async function localizeWithVPS() {
+      statusText.innerText = 'Capturing frame & querying VPS...';
+
+      // Draw current video frame to an offscreen canvas
+      const offscreen = document.createElement('canvas');
+      offscreen.width = video.videoWidth || 640;
+      offscreen.height = video.videoHeight || 480;
+      const ctx = offscreen.getContext('2d');
+      ctx.drawImage(video, 0, 0, offscreen.width, offscreen.height);
+      const base64Image = offscreen.toDataURL('image/jpeg', 0.8);
+
+      try {
+        /* -------------------------------------------------------------------
+           REPLACE THIS BLOCK WITH YOUR CHOSEN VPS PROVIDER'S REST API
+           (e.g., Immersal REST API, EasyAR Mega, or custom OpenVPS endpoint)
+        ------------------------------------------------------------------- */
+        const response = await mockVPSRequest({
+          image: base64Image,
+          latitude: userCoords.lat,
+          longitude: userCoords.lon,
+          focalLength: 600 // Derived from camera intrinsics
+        });
+
+        if (response.success) {
+          statusText.innerText = `Recognized: ${response.buildingName} (Confidence: ${response.confidence}%)`;
+          
+          // Position the 3D AR graphic using the 6DoF pose returned by VPS
+          arGroup.position.set(response.pose.x, response.pose.y, response.pose.z);
+          arGroup.rotation.set(response.pose.rx, response.pose.ry, response.pose.rz);
+          arGroup.visible = true;
+        } else {
+          statusText.innerText = 'Building not recognized. Try moving closer or adjusting angle.';
+        }
+      } catch (error) {
+        statusText.innerText = 'VPS connection error.';
+        console.error(error);
+      }
+    }
+
+    // Simulated VPS Cloud Response (for testing the UI & 3D rendering immediately)
+    function mockVPSRequest(payload) {
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          resolve({
+            success: true,
+            buildingName: 'Heritage Clock Tower',
+            confidence: 96,
+            // 6DoF coordinates relative to the camera (in meters)
+            pose: { x: 0, y: 0.5, z: -4, rx: 0, ry: 0, rz: 0 }
+          });
+        }, 800);
+      });
+    }
+
+    // 5. Render Loop & Device Orientation Tracking
+    window.addEventListener('deviceorientation', (event) => {
+      // In production, fuse gyroscope data (WebXR or DeviceOrientation) 
+      // to keep the AR object locked in place between VPS API calls.
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      if (arGroup.visible) {
+        beacon.rotation.y += 0.02; // Gentle spin animation
+      }
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    scanBtn.addEventListener('click', localizeWithVPS);
+
+    initCamera();
+    initGPS();
+    animate();
+  </script>
+</body>
+</html>
