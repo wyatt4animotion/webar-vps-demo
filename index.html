@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>WebAR Building Recorder & Scanner v0.0.5</title>
+  <title>WebAR Building Recorder & Scanner v0.0.6</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -60,6 +60,7 @@
     #record-btn { background: #00c853; color: #000; }
     #scan-btn { background: #2979ff; color: #fff; }
     #scan-btn.scanning { background: #ff9100; color: #000; }
+    #retry-btn { flex: 0 0 auto; background: #455a64; color: #fff; padding: 12px; display: none; }
     #clear-btn { flex: 0 0 auto; background: #333; color: #ff6e6e; padding: 12px; }
 
     #status {
@@ -78,7 +79,7 @@
 
   <div id="hud">
     <div class="hud-group">
-      <span id="version-display">v0.0.5</span>
+      <span id="version-display">v0.0.6</span>
       <span id="cv-badge">Vision: Fast Edge Mode</span>
     </div>
     <span id="gps-badge">GPS: Waiting</span>
@@ -91,6 +92,7 @@
     <div class="btn-row">
       <button id="record-btn" disabled>Record Building</button>
       <button id="scan-btn" disabled>Scan Building</button>
+      <button id="retry-btn" title="Retry starting camera">Retry Cam</button>
       <button id="clear-btn" title="Delete all recorded buildings">Clear</button>
     </div>
     <div id="status">Starting camera...</div>
@@ -104,13 +106,14 @@
   <script type="module">
     import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
 
-    const APP_VERSION = '0.0.5';
+    const APP_VERSION = '0.0.6';
 
     const video = document.getElementById('camera-feed');
     const canvas = document.getElementById('ar-canvas');
     const versionDisplay = document.getElementById('version-display');
     const recordBtn = document.getElementById('record-btn');
     const scanBtn = document.getElementById('scan-btn');
+    const retryBtn = document.getElementById('retry-btn');
     const clearBtn = document.getElementById('clear-btn');
     const nameInput = document.getElementById('building-name');
     const statusEl = document.getElementById('status');
@@ -123,6 +126,64 @@
 
     let isScanning = false;
     let scanTimer = null;
+    let cameraReady = false;
     let currentGPS = null;
     let currentHeading = null;
-    const STORAGE_KEY = 'webar_recorded_buildings_v3
+    const STORAGE_KEY = 'webar_recorded_buildings_v3';
+
+    let recordedBuildings = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+    updateSavedUI();
+
+    function updateSavedUI() {
+      if (recordedBuildings.length === 0) {
+        savedListEl.innerText = 'Recorded buildings: 0';
+      } else {
+        const names = recordedBuildings.map(b => b.name).join(', ');
+        savedListEl.innerText = `Recorded (${recordedBuildings.length}): ${names}`;
+      }
+    }
+
+    function markCameraReady() {
+      if (cameraReady) return;
+      cameraReady = true;
+      retryBtn.style.display = 'none';
+      recordBtn.disabled = false;
+      scanBtn.disabled = false;
+      statusEl.innerText = `v${APP_VERSION} ready! Aim at a building and tap "Record Building".`;
+    }
+
+    function handleCameraError(msg) {
+      retryBtn.style.display = 'inline-block';
+      statusEl.innerText = msg;
+    }
+
+    // 1. Start Camera with Fallback Constraints & Timeout
+    async function initCamera() {
+      cameraReady = false;
+      recordBtn.disabled = true;
+      scanBtn.disabled = true;
+      statusEl.innerText = 'Requesting camera permission...';
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        handleCameraError('Camera API unavailable. Open over HTTPS in Safari or Chrome.');
+        return;
+      }
+
+      // Stop any previous stream tracks before retrying
+      if (video.srcObject) {
+        video.srcObject.getTracks().forEach(track => track.stop());
+        video.srcObject = null;
+      }
+
+      const timeoutId = setTimeout(() => {
+        if (!cameraReady) {
+          handleCameraError('Camera taking too long. Check permission or tap Retry Cam.');
+        }
+      }, 6000);
+
+      try {
+        let stream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' } },
+            audio: false
