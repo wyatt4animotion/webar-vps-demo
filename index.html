@@ -3,9 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>WebAR Building Scanner & VPS</title>
+  <title>WebAR Building Recorder & Scanner</title>
   <style>
-    body { margin: 0; overflow: hidden; font-family: -apple-system, sans-serif; background: #000; color: #fff; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #000; color: #fff;
+    }
     #camera-feed {
       position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
       object-fit: cover; z-index: 1;
@@ -15,31 +20,47 @@
       z-index: 2; pointer-events: none;
     }
     #hud {
-      position: fixed; top: 16px; left: 16px; right: 16px; z-index: 3;
+      position: fixed; top: 14px; left: 14px; right: 14px; z-index: 3;
       display: flex; justify-content: space-between; align-items: center;
       background: rgba(0, 0, 0, 0.65); padding: 10px 14px; border-radius: 12px;
       font-size: 13px; backdrop-filter: blur(6px);
     }
     #controls {
-      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
-      z-index: 3; width: 92%; max-width: 420px;
-      background: rgba(15, 15, 20, 0.85); padding: 14px; border-radius: 16px;
-      box-shadow: 0 8px 24px rgba(0,0,0,0.5); backdrop-filter: blur(8px);
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      z-index: 3; width: 94%; max-width: 440px;
+      background: rgba(15, 15, 22, 0.88); padding: 14px; border-radius: 18px;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55); backdrop-filter: blur(10px);
     }
-    .row { display: flex; gap: 8px; margin-bottom: 10px; }
+    .input-row {
+      display: flex; gap: 8px; margin-bottom: 10px;
+    }
     input {
       flex: 1; padding: 10px 12px; border-radius: 10px; border: 1px solid #444;
-      background: #222; color: #fff; font-size: 15px;
+      background: #1f1f28; color: #fff; font-size: 15px;
+    }
+    .btn-row {
+      display: flex; gap: 8px; margin-bottom: 10px;
     }
     button {
-      padding: 10px 16px; border: none; border-radius: 10px; font-weight: 600;
-      font-size: 14px; cursor: pointer; transition: opacity 0.2s;
+      flex: 1; padding: 12px 14px; border: none; border-radius: 12px;
+      font-weight: 700; font-size: 14px; cursor: pointer;
+      transition: transform 0.1s, opacity 0.2s;
     }
+    button:active { transform: scale(0.97); }
     button:disabled { opacity: 0.4; cursor: not-allowed; }
-    #save-btn { background: #00c853; color: #000; }
-    #clear-btn { background: #ff3d00; color: #fff; font-size: 12px; padding: 8px 10px; }
-    #status { font-size: 13px; color: #aef; text-align: center; }
-    #saved-list { font-size: 11px; color: #aaa; margin-top: 6px; text-align: center; }
+
+    #record-btn { background: #00c853; color: #000; }
+    #scan-btn { background: #2979ff; color: #fff; }
+    #scan-btn.scanning { background: #ff9100; color: #000; }
+    #clear-btn { flex: 0 0 auto; background: #333; color: #ff6e6e; padding: 12px; }
+
+    #status {
+      font-size: 13px; color: #80d8ff; text-align: center; min-height: 18px;
+    }
+    #saved-list {
+      font-size: 11px; color: #aaa; margin-top: 6px; text-align: center;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
   </style>
 </head>
 <body>
@@ -48,30 +69,34 @@
   <canvas id="ar-canvas"></canvas>
 
   <div id="hud">
-    <span id="cv-badge">Loading Vision Engine...</span>
+    <span id="cv-badge">Loading Vision...</span>
     <span id="gps-badge">GPS: Waiting</span>
   </div>
 
   <div id="controls">
-    <div class="row">
-      <input type="text" id="building-name" placeholder="Building name (e.g. City Hall)" />
-      <button id="save-btn" disabled>Scan & Save</button>
-      <button id="clear-btn" title="Delete saved buildings">Clear</button>
+    <div class="input-row">
+      <input type="text" id="building-name" placeholder="Building name (e.g. Main Tower)" />
     </div>
-    <div id="status">Initializing camera & OpenCV...</div>
-    <div id="saved-list">Saved buildings: 0</div>
+    <div class="btn-row">
+      <button id="record-btn" disabled>Record Building</button>
+      <button id="scan-btn" disabled>Scan Building</button>
+      <button id="clear-btn" title="Delete all recorded buildings">Clear</button>
+    </div>
+    <div id="status">Starting camera & vision engine...</div>
+    <div id="saved-list">Recorded buildings: 0</div>
   </div>
 
   <!-- OpenCV.js for Visual Feature Extraction (ORB Descriptors) -->
-  <script async src="https://docs.opencv.org/4.9.0/opencv.js" onload="onOpenCvReady()"></script>
+  <script async src="https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.10.0-release.1/dist/opencv.js" onload="onOpenCvReady()"></script>
 
-  <!-- Three.js for 3D AR Rendering -->
+  <!-- Three.js for 3D AR Graphic -->
   <script type="module">
-    import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js';
+    import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
 
     const video = document.getElementById('camera-feed');
     const canvas = document.getElementById('ar-canvas');
-    const saveBtn = document.getElementById('save-btn');
+    const recordBtn = document.getElementById('record-btn');
+    const scanBtn = document.getElementById('scan-btn');
     const clearBtn = document.getElementById('clear-btn');
     const nameInput = document.getElementById('building-name');
     const statusEl = document.getElementById('status');
@@ -80,31 +105,40 @@
     const savedListEl = document.getElementById('saved-list');
 
     let cvReady = false;
+    let isScanning = false;
+    let scanTimer = null;
     let currentGPS = null;
     let currentHeading = null;
-    const STORAGE_KEY = 'webar_saved_buildings_v1';
+    const STORAGE_KEY = 'webar_recorded_buildings_v2';
 
-    // Load saved buildings from localStorage
-    let savedBuildings = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
-    updateSavedCount();
+    // Load recorded buildings from browser storage
+    let recordedBuildings = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+    updateSavedUI();
 
-    function updateSavedCount() {
-      const names = savedBuildings.map(b => b.name).join(', ');
-      savedListEl.innerText = savedBuildings.length
-        ? `Saved (${savedBuildings.length}): ${names}`
-        : 'No buildings saved yet. Point at a building and tap Scan & Save.';
+    function updateSavedUI() {
+      if (recordedBuildings.length === 0) {
+        savedListEl.innerText = 'Recorded buildings: 0';
+      } else {
+        const names = recordedBuildings.map(b => b.name).join(', ');
+        savedListEl.innerText = `Recorded (${recordedBuildings.length}): ${names}`;
+      }
     }
 
-    // 1. Initialize Camera
+    // 1. Start Rear Camera
     async function initCamera() {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
-        audio: false
-      });
-      video.srcObject = stream;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+        video.srcObject = stream;
+      } catch (err) {
+        statusEl.innerText = 'Camera permission denied or unavailable.';
+        console.error(err);
+      }
     }
 
-    // 2. Initialize GPS & Compass Heading
+    // 2. Start GPS & Compass Sensors
     function initSensors() {
       if ('geolocation' in navigator) {
         navigator.geolocation.watchPosition(
@@ -119,9 +153,9 @@
 
       window.addEventListener('deviceorientation', (e) => {
         if (e.webkitCompassHeading !== undefined) {
-          currentHeading = e.webkitCompassHeading; // iOS
+          currentHeading = e.webkitCompassHeading;
         } else if (e.alpha !== null) {
-          currentHeading = 360 - e.alpha; // Android
+          currentHeading = 360 - e.alpha;
         }
       });
     }
@@ -138,19 +172,19 @@
     dirLight.position.set(2, 4, 5);
     scene.add(dirLight);
 
-    // 3D AR Marker Group (Floating Hologram Ring + Diamond + Label Sprite)
+    // 3D AR Object (Holographic Beacon + Ring + Floating Name Tag)
     const arGroup = new THREE.Group();
-    const diamond = new THREE.Mesh(
+    const beacon = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.45, 0),
       new THREE.MeshStandardMaterial({ color: 0x00ffcc, metalness: 0.3, roughness: 0.2 })
     );
     const ring = new THREE.Mesh(
       new THREE.TorusGeometry(0.7, 0.04, 16, 48),
-      new THREE.MeshStandardMaterial({ color: 0xffcc00 })
+      new THREE.MeshStandardMaterial({ color: 0xffd600 })
     );
     ring.rotation.x = Math.PI / 2.4;
 
-    // Floating Text Banner Canvas
+    // Floating Text Banner
     const labelCanvas = document.createElement('canvas');
     labelCanvas.width = 512;
     labelCanvas.height = 128;
@@ -160,14 +194,14 @@
     labelSprite.scale.set(2.4, 0.6, 1);
     labelSprite.position.set(0, 0.95, 0);
 
-    arGroup.add(diamond, ring, labelSprite);
+    arGroup.add(beacon, ring, labelSprite);
     arGroup.position.set(0, 0.2, -3.5);
     arGroup.visible = false;
     scene.add(arGroup);
 
     function setARLabel(text) {
       labelCtx.clearRect(0, 0, 512, 128);
-      labelCtx.fillStyle = 'rgba(0, 20, 40, 0.82)';
+      labelCtx.fillStyle = 'rgba(0, 20, 40, 0.85)';
       labelCtx.beginPath();
       labelCtx.roundRect(16, 16, 480, 96, 24);
       labelCtx.fill();
@@ -175,168 +209,30 @@
       labelCtx.lineWidth = 4;
       labelCtx.stroke();
       labelCtx.fillStyle = '#ffffff';
-      labelCtx.font = 'bold 36px sans-serif';
+      labelCtx.font = 'bold 34px sans-serif';
       labelCtx.textAlign = 'center';
       labelCtx.textBaseline = 'middle';
       labelCtx.fillText(text, 256, 64);
       labelTexture.needsUpdate = true;
     }
 
-    // 4. OpenCV Ready Callback
+    // 4. OpenCV Ready Handler
     window.onOpenCvReady = () => {
-      cvReady = true;
-      cvBadge.innerText = 'Vision: Ready';
-      saveBtn.disabled = false;
-      statusEl.innerText = 'Point at a building to scan or recognize';
+      // Wait briefly if cv.Mat is still initializing in WASM
+      const checkCv = setInterval(() => {
+        if (typeof cv !== 'undefined' && cv.Mat) {
+          clearInterval(checkCv);
+          cvReady = true;
+          cvBadge.innerText = 'Vision: Ready';
+          recordBtn.disabled = false;
+          scanBtn.disabled = false;
+          statusEl.innerText = 'Aim at a building and tap "Record Building"';
+        }
+      }, 100);
     };
 
-    // Helper: Capture grayscale frame and extract ORB visual features
+    // Extract ORB visual keypoints from current camera frame
     function extractFrameFeatures() {
       const offscreen = document.createElement('canvas');
-      offscreen.width = 320; // Downscaled for fast mobile processing
-      offscreen.height = 240;
-      const ctx = offscreen.getContext('2d');
-      ctx.drawImage(video, 0, 0, offscreen.width, offscreen.height);
-
-      const src = cv.imread(offscreen);
-      const gray = new cv.Mat();
-      cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
-
-      const orb = new cv.ORB(300); // Extract up to 300 architectural keypoints
-      const keypoints = new cv.KeyPointVector();
-      const descriptors = new cv.Mat();
-      orb.detectAndCompute(gray, new cv.Mat(), keypoints, descriptors);
-
-      src.delete();
-      gray.delete();
-      orb.delete();
-      keypoints.delete();
-
-      return descriptors; // Caller must delete()
-    }
-
-    // 5. SCAN & SAVE BUILDING
-    saveBtn.addEventListener('click', () => {
-      if (!cvReady || video.readyState < 2) return;
-
-      const name = nameInput.value.trim() || `Building #${savedBuildings.length + 1}`;
-      const descriptors = extractFrameFeatures();
-
-      if (descriptors.rows < 20) {
-        statusEl.innerText = 'Not enough visual detail detected. Move closer or improve lighting.';
-        descriptors.delete();
-        return;
-      }
-
-      // Serialize ORB binary descriptors to Base64/Array for localStorage
-      const descData = Array.from(descriptors.data);
-      const buildingRecord = {
-        id: Date.now(),
-        name,
-        rows: descriptors.rows,
-        cols: descriptors.cols,
-        data: descData,
-        gps: currentGPS,
-        heading: currentHeading
-      };
-
-      descriptors.delete();
-      savedBuildings.push(buildingRecord);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(savedBuildings));
-
-      nameInput.value = '';
-      updateSavedCount();
-      statusEl.innerText = `Saved "${name}"! Point camera away and back to test.`;
-    });
-
-    // Clear Saved Buildings
-    clearBtn.addEventListener('click', () => {
-      savedBuildings = [];
-      localStorage.removeItem(STORAGE_KEY);
-      arGroup.visible = false;
-      updateSavedCount();
-      statusEl.innerText = 'Cleared all saved buildings.';
-    });
-
-    // 6. CONTINUOUS VPS RECOGNITION LOOP (Runs every 700ms)
-    let lastRecognizedId = null;
-
-    setInterval(() => {
-      if (!cvReady || savedBuildings.length === 0 || video.readyState < 2) return;
-
-      const liveDesc = extractFrameFeatures();
-      if (liveDesc.rows === 0) {
-        liveDesc.delete();
-        return;
-      }
-
-      const bf = new cv.BFMatcher(cv.NORM_HAMMING, true);
-      let bestMatch = null;
-      let highestGoodMatches = 0;
-
-      for (const b of savedBuildings) {
-        // Reconstruct saved Mat
-        const savedMat = cv.matFromArray(b.rows, b.cols, cv.CV_8U, b.data);
-        const matches = new cv.DMatchVector();
-
-        try {
-          bf.match(liveDesc, savedMat, matches);
-          let goodMatches = 0;
-          for (let i = 0; i < matches.size(); i++) {
-            if (matches.get(i).distance < 48) { // Strict Hamming distance threshold
-              goodMatches++;
-            }
-          }
-
-          if (goodMatches > highestGoodMatches) {
-            highestGoodMatches = goodMatches;
-            bestMatch = b;
-          }
-        } catch (e) {
-          console.warn(e);
-        }
-
-        savedMat.delete();
-        matches.delete();
-      }
-
-      liveDesc.delete();
-      bf.delete();
-
-      // Require at least 22 strong feature matches to confirm the building
-      if (bestMatch && highestGoodMatches >= 22) {
-        if (lastRecognizedId !== bestMatch.id) {
-          setARLabel(bestMatch.name);
-          lastRecognizedId = bestMatch.id;
-        }
-        arGroup.visible = true;
-        statusEl.innerText = `Matched: ${bestMatch.name} (${highestGoodMatches} visual keypoints)`;
-      } else {
-        arGroup.visible = false;
-        lastRecognizedId = null;
-        statusEl.innerText = 'Scanning for saved buildings...';
-      }
-    }, 700);
-
-    // 7. Three.js Animation Loop
-    function animate() {
-      requestAnimationFrame(animate);
-      if (arGroup.visible) {
-        diamond.rotation.y += 0.03;
-        ring.rotation.z -= 0.02;
-      }
-      renderer.render(scene, camera);
-    }
-
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
-    });
-
-    initCamera();
-    initSensors();
-    animate();
-  </script>
-</body>
-</html>
+      offscreen.width = 320;
+      offscreen.height = 24
