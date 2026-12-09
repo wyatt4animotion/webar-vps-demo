@@ -31,16 +31,12 @@
       background: rgba(15, 15, 22, 0.88); padding: 14px; border-radius: 18px;
       box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55); backdrop-filter: blur(10px);
     }
-    .input-row {
-      display: flex; gap: 8px; margin-bottom: 10px;
-    }
+    .input-row { display: flex; gap: 8px; margin-bottom: 10px; }
     input {
       flex: 1; padding: 10px 12px; border-radius: 10px; border: 1px solid #444;
       background: #1f1f28; color: #fff; font-size: 15px;
     }
-    .btn-row {
-      display: flex; gap: 8px; margin-bottom: 10px;
-    }
+    .btn-row { display: flex; gap: 8px; margin-bottom: 10px; }
     button {
       flex: 1; padding: 12px 14px; border: none; border-radius: 12px;
       font-weight: 700; font-size: 14px; cursor: pointer;
@@ -69,7 +65,7 @@
   <canvas id="ar-canvas"></canvas>
 
   <div id="hud">
-    <span id="cv-badge">Loading Vision...</span>
+    <span id="cv-badge">Vision: Fast Edge Mode</span>
     <span id="gps-badge">GPS: Waiting</span>
   </div>
 
@@ -82,12 +78,12 @@
       <button id="scan-btn" disabled>Scan Building</button>
       <button id="clear-btn" title="Delete all recorded buildings">Clear</button>
     </div>
-    <div id="status">Starting camera & vision engine...</div>
+    <div id="status">Starting camera...</div>
     <div id="saved-list">Recorded buildings: 0</div>
   </div>
 
-  <!-- OpenCV.js for Visual Feature Extraction (ORB Descriptors) -->
-  <script async src="https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.10.0-release.1/dist/opencv.js" onload="onOpenCvReady()"></script>
+  <!-- Optional OpenCV.js upgrade (non-blocking) -->
+  <script async src="https://docs.opencv.org/4.9.0/opencv.js"></script>
 
   <!-- Three.js for 3D AR Graphic -->
   <script type="module">
@@ -104,14 +100,12 @@
     const gpsBadge = document.getElementById('gps-badge');
     const savedListEl = document.getElementById('saved-list');
 
-    let cvReady = false;
     let isScanning = false;
     let scanTimer = null;
     let currentGPS = null;
     let currentHeading = null;
-    const STORAGE_KEY = 'webar_recorded_buildings_v2';
+    const STORAGE_KEY = 'webar_recorded_buildings_v3';
 
-    // Load recorded buildings from browser storage
     let recordedBuildings = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
     updateSavedUI();
 
@@ -124,7 +118,7 @@
       }
     }
 
-    // 1. Start Rear Camera
+    // 1. Start Rear Camera & Enable Buttons Immediately Once Ready
     async function initCamera() {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -132,11 +126,25 @@
           audio: false
         });
         video.srcObject = stream;
+        video.onloadedmetadata = () => {
+          video.play();
+          recordBtn.disabled = false;
+          scanBtn.disabled = false;
+          statusEl.innerText = 'Camera ready! Aim at a building and tap "Record Building".';
+        };
       } catch (err) {
-        statusEl.innerText = 'Camera permission denied or unavailable.';
+        statusEl.innerText = 'Camera blocked. Ensure you opened the HTTPS link and allowed camera access.';
         console.error(err);
       }
     }
+
+    // Check if OpenCV finishes loading in background (optional status update)
+    const cvPoll = setInterval(() => {
+      if (typeof cv !== 'undefined' && cv.Mat) {
+        cvBadge.innerText = 'Vision: Ready';
+        clearInterval(cvPoll);
+      }
+    }, 1000);
 
     // 2. Start GPS & Compass Sensors
     function initSensors() {
@@ -172,7 +180,6 @@
     dirLight.position.set(2, 4, 5);
     scene.add(dirLight);
 
-    // 3D AR Object (Holographic Beacon + Ring + Floating Name Tag)
     const arGroup = new THREE.Group();
     const beacon = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.45, 0),
@@ -184,7 +191,6 @@
     );
     ring.rotation.x = Math.PI / 2.4;
 
-    // Floating Text Banner
     const labelCanvas = document.createElement('canvas');
     labelCanvas.width = 512;
     labelCanvas.height = 128;
@@ -216,23 +222,75 @@
       labelTexture.needsUpdate = true;
     }
 
-    // 4. OpenCV Ready Handler
-    window.onOpenCvReady = () => {
-      // Wait briefly if cv.Mat is still initializing in WASM
-      const checkCv = setInterval(() => {
-        if (typeof cv !== 'undefined' && cv.Mat) {
-          clearInterval(checkCv);
-          cvReady = true;
-          cvBadge.innerText = 'Vision: Ready';
-          recordBtn.disabled = false;
-          scanBtn.disabled = false;
-          statusEl.innerText = 'Aim at a building and tap "Record Building"';
-        }
-      }, 100);
-    };
-
-    // Extract ORB visual keypoints from current camera frame
-    function extractFrameFeatures() {
+    // 4. Fast Built-In Visual Signature Extractor (Zero External Dependencies)
+    // Computes a normalized 32x32 edge/gradient fingerprint of the building structure
+    function computeBuildingSignature() {
+      const size = 32;
       const offscreen = document.createElement('canvas');
-      offscreen.width = 320;
-      offscreen.height = 24
+      offscreen.width = size;
+      offscreen.height = size;
+      const ctx = offscreen.getContext('2d');
+
+      // Crop center 75% of camera view to focus on the building and ignore ground/edges
+      const vw = video.videoWidth || 640;
+      const vh = video.videoHeight || 480;
+      const cropW = vw * 0.75;
+      const cropH = vh * 0.75;
+      const sx = (vw - cropW) / 2;
+      const sy = (vh - cropH) / 2;
+
+      ctx.drawImage(video, sx, sy, cropW, cropH, 0, 0, size, size);
+      const imgData = ctx.getImageData(0, 0, size, size).data;
+
+      // Convert to grayscale luminance
+      const gray = new Float32Array(size * size);
+      for (let i = 0; i < size * size; i++) {
+        const idx = i * 4;
+        gray[i] = 0.299 * imgData[idx] + 0.587 * imgData[idx + 1] + 0.114 * imgData[idx + 2];
+      }
+
+      // Compute Sobel gradient magnitudes (captures architectural edges/windows regardless of brightness)
+      const edges = new Float32Array((size - 2) * (size - 2));
+      let norm = 0;
+      let k = 0;
+      for (let y = 1; y < size - 1; y++) {
+        for (let x = 1; x < size - 1; x++) {
+          const gx =
+            -gray[(y - 1) * size + (x - 1)] + gray[(y - 1) * size + (x + 1)] +
+            -2 * gray[y * size + (x - 1)] + 2 * gray[y * size + (x + 1)] +
+            -gray[(y + 1) * size + (x - 1)] + gray[(y + 1) * size + (x + 1)];
+          const gy =
+            -gray[(y - 1) * size + (x - 1)] - 2 * gray[(y - 1) * size + x] - gray[(y - 1) * size + (x + 1)] +
+            gray[(y + 1) * size + (x - 1)] + 2 * gray[(y + 1) * size + x] + gray[(y + 1) * size + (x + 1)];
+          const mag = Math.hypot(gx, gy);
+          edges[k++] = mag;
+          norm += mag * mag;
+        }
+      }
+
+      norm = Math.sqrt(norm) || 1;
+      for (let i = 0; i < edges.length; i++) {
+        edges[i] = Number((edges[i] / norm).toFixed(4));
+      }
+      return Array.from(edges);
+    }
+
+    // Cosine similarity between two building edge signatures (0.0 to 1.0)
+    function compareSignatures(sigA, sigB) {
+      let dot = 0;
+      for (let i = 0; i < sigA.length; i++) {
+        dot += sigA[i] * sigB[i];
+      }
+      return dot;
+    }
+
+    // 5. BUTTON 1: RECORD BUILDING
+    recordBtn.addEventListener('click', () => {
+      if (video.readyState < 2) {
+        statusEl.innerText = 'Camera frame not ready yet. Wait a second and try again.';
+        return;
+      }
+
+      if (isScanning) stopScanning();
+
+      const name
