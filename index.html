@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>WebAR Building Recorder & Scanner</title>
+  <title>WebAR Building Recorder & Scanner v0.0.5</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -21,9 +21,21 @@
     }
     #hud {
       position: fixed; top: 14px; left: 14px; right: 14px; z-index: 3;
-      display: flex; justify-content: space-between; align-items: center;
-      background: rgba(0, 0, 0, 0.65); padding: 10px 14px; border-radius: 12px;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      background: rgba(0, 0, 0, 0.7); padding: 10px 14px; border-radius: 12px;
       font-size: 13px; backdrop-filter: blur(6px);
+    }
+    .hud-group {
+      display: flex; align-items: center; gap: 8px;
+    }
+    #version-display {
+      background: #2979ff;
+      color: #fff;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.3px;
     }
     #controls {
       position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
@@ -65,7 +77,10 @@
   <canvas id="ar-canvas"></canvas>
 
   <div id="hud">
-    <span id="cv-badge">Vision: Fast Edge Mode</span>
+    <div class="hud-group">
+      <span id="version-display">v0.0.5</span>
+      <span id="cv-badge">Vision: Fast Edge Mode</span>
+    </div>
     <span id="gps-badge">GPS: Waiting</span>
   </div>
 
@@ -89,8 +104,11 @@
   <script type="module">
     import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
 
+    const APP_VERSION = '0.0.5';
+
     const video = document.getElementById('camera-feed');
     const canvas = document.getElementById('ar-canvas');
+    const versionDisplay = document.getElementById('version-display');
     const recordBtn = document.getElementById('record-btn');
     const scanBtn = document.getElementById('scan-btn');
     const clearBtn = document.getElementById('clear-btn');
@@ -100,197 +118,11 @@
     const gpsBadge = document.getElementById('gps-badge');
     const savedListEl = document.getElementById('saved-list');
 
+    versionDisplay.innerText = `v${APP_VERSION}`;
+    document.title = `WebAR Building Recorder & Scanner v${APP_VERSION}`;
+
     let isScanning = false;
     let scanTimer = null;
     let currentGPS = null;
     let currentHeading = null;
-    const STORAGE_KEY = 'webar_recorded_buildings_v3';
-
-    let recordedBuildings = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
-    updateSavedUI();
-
-    function updateSavedUI() {
-      if (recordedBuildings.length === 0) {
-        savedListEl.innerText = 'Recorded buildings: 0';
-      } else {
-        const names = recordedBuildings.map(b => b.name).join(', ');
-        savedListEl.innerText = `Recorded (${recordedBuildings.length}): ${names}`;
-      }
-    }
-
-    // 1. Start Rear Camera & Enable Buttons Immediately Once Ready
-    async function initCamera() {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
-          audio: false
-        });
-        video.srcObject = stream;
-        video.onloadedmetadata = () => {
-          video.play();
-          recordBtn.disabled = false;
-          scanBtn.disabled = false;
-          statusEl.innerText = 'Camera ready! Aim at a building and tap "Record Building".';
-        };
-      } catch (err) {
-        statusEl.innerText = 'Camera blocked. Ensure you opened the HTTPS link and allowed camera access.';
-        console.error(err);
-      }
-    }
-
-    // Check if OpenCV finishes loading in background (optional status update)
-    const cvPoll = setInterval(() => {
-      if (typeof cv !== 'undefined' && cv.Mat) {
-        cvBadge.innerText = 'Vision: Ready';
-        clearInterval(cvPoll);
-      }
-    }, 1000);
-
-    // 2. Start GPS & Compass Sensors
-    function initSensors() {
-      if ('geolocation' in navigator) {
-        navigator.geolocation.watchPosition(
-          (pos) => {
-            currentGPS = { lat: pos.coords.latitude, lon: pos.coords.longitude };
-            gpsBadge.innerText = `GPS: ${currentGPS.lat.toFixed(4)}, ${currentGPS.lon.toFixed(4)}`;
-          },
-          () => { gpsBadge.innerText = 'GPS: Off'; },
-          { enableHighAccuracy: true }
-        );
-      }
-
-      window.addEventListener('deviceorientation', (e) => {
-        if (e.webkitCompassHeading !== undefined) {
-          currentHeading = e.webkitCompassHeading;
-        } else if (e.alpha !== null) {
-          currentHeading = 360 - e.alpha;
-        }
-      });
-    }
-
-    // 3. Setup Three.js 3D AR Graphic
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
-    const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(window.devicePixelRatio);
-
-    scene.add(new THREE.AmbientLight(0xffffff, 1));
-    const dirLight = new THREE.DirectionalLight(0xffffff, 2);
-    dirLight.position.set(2, 4, 5);
-    scene.add(dirLight);
-
-    const arGroup = new THREE.Group();
-    const beacon = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.45, 0),
-      new THREE.MeshStandardMaterial({ color: 0x00ffcc, metalness: 0.3, roughness: 0.2 })
-    );
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.7, 0.04, 16, 48),
-      new THREE.MeshStandardMaterial({ color: 0xffd600 })
-    );
-    ring.rotation.x = Math.PI / 2.4;
-
-    const labelCanvas = document.createElement('canvas');
-    labelCanvas.width = 512;
-    labelCanvas.height = 128;
-    const labelCtx = labelCanvas.getContext('2d');
-    const labelTexture = new THREE.CanvasTexture(labelCanvas);
-    const labelSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTexture }));
-    labelSprite.scale.set(2.4, 0.6, 1);
-    labelSprite.position.set(0, 0.95, 0);
-
-    arGroup.add(beacon, ring, labelSprite);
-    arGroup.position.set(0, 0.2, -3.5);
-    arGroup.visible = false;
-    scene.add(arGroup);
-
-    function setARLabel(text) {
-      labelCtx.clearRect(0, 0, 512, 128);
-      labelCtx.fillStyle = 'rgba(0, 20, 40, 0.85)';
-      labelCtx.beginPath();
-      labelCtx.roundRect(16, 16, 480, 96, 24);
-      labelCtx.fill();
-      labelCtx.strokeStyle = '#00ffcc';
-      labelCtx.lineWidth = 4;
-      labelCtx.stroke();
-      labelCtx.fillStyle = '#ffffff';
-      labelCtx.font = 'bold 34px sans-serif';
-      labelCtx.textAlign = 'center';
-      labelCtx.textBaseline = 'middle';
-      labelCtx.fillText(text, 256, 64);
-      labelTexture.needsUpdate = true;
-    }
-
-    // 4. Fast Built-In Visual Signature Extractor (Zero External Dependencies)
-    // Computes a normalized 32x32 edge/gradient fingerprint of the building structure
-    function computeBuildingSignature() {
-      const size = 32;
-      const offscreen = document.createElement('canvas');
-      offscreen.width = size;
-      offscreen.height = size;
-      const ctx = offscreen.getContext('2d');
-
-      // Crop center 75% of camera view to focus on the building and ignore ground/edges
-      const vw = video.videoWidth || 640;
-      const vh = video.videoHeight || 480;
-      const cropW = vw * 0.75;
-      const cropH = vh * 0.75;
-      const sx = (vw - cropW) / 2;
-      const sy = (vh - cropH) / 2;
-
-      ctx.drawImage(video, sx, sy, cropW, cropH, 0, 0, size, size);
-      const imgData = ctx.getImageData(0, 0, size, size).data;
-
-      // Convert to grayscale luminance
-      const gray = new Float32Array(size * size);
-      for (let i = 0; i < size * size; i++) {
-        const idx = i * 4;
-        gray[i] = 0.299 * imgData[idx] + 0.587 * imgData[idx + 1] + 0.114 * imgData[idx + 2];
-      }
-
-      // Compute Sobel gradient magnitudes (captures architectural edges/windows regardless of brightness)
-      const edges = new Float32Array((size - 2) * (size - 2));
-      let norm = 0;
-      let k = 0;
-      for (let y = 1; y < size - 1; y++) {
-        for (let x = 1; x < size - 1; x++) {
-          const gx =
-            -gray[(y - 1) * size + (x - 1)] + gray[(y - 1) * size + (x + 1)] +
-            -2 * gray[y * size + (x - 1)] + 2 * gray[y * size + (x + 1)] +
-            -gray[(y + 1) * size + (x - 1)] + gray[(y + 1) * size + (x + 1)];
-          const gy =
-            -gray[(y - 1) * size + (x - 1)] - 2 * gray[(y - 1) * size + x] - gray[(y - 1) * size + (x + 1)] +
-            gray[(y + 1) * size + (x - 1)] + 2 * gray[(y + 1) * size + x] + gray[(y + 1) * size + (x + 1)];
-          const mag = Math.hypot(gx, gy);
-          edges[k++] = mag;
-          norm += mag * mag;
-        }
-      }
-
-      norm = Math.sqrt(norm) || 1;
-      for (let i = 0; i < edges.length; i++) {
-        edges[i] = Number((edges[i] / norm).toFixed(4));
-      }
-      return Array.from(edges);
-    }
-
-    // Cosine similarity between two building edge signatures (0.0 to 1.0)
-    function compareSignatures(sigA, sigB) {
-      let dot = 0;
-      for (let i = 0; i < sigA.length; i++) {
-        dot += sigA[i] * sigB[i];
-      }
-      return dot;
-    }
-
-    // 5. BUTTON 1: RECORD BUILDING
-    recordBtn.addEventListener('click', () => {
-      if (video.readyState < 2) {
-        statusEl.innerText = 'Camera frame not ready yet. Wait a second and try again.';
-        return;
-      }
-
-      if (isScanning) stopScanning();
-
-      const name
+    const STORAGE_KEY = 'webar_recorded_buildings_v3
